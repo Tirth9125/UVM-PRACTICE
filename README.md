@@ -1,5 +1,4 @@
-# UVM-PRACTICE
-Learning UVM through practical examples, testbench architecture and verification components.
+
 # UVM Practice
 
 Welcome to my **UVM Practice Repository**!
