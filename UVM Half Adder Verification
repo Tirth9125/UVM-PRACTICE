@@ -1,0 +1,400 @@
+// Code your design here
+module half_adder(
+    input a,
+    input b,
+    output sum,
+    output carry
+);
+
+assign sum = a ^ b;
+assign carry = a & b;
+
+endmodule
+
+// Code your testbench here
+// or browse Examples
+
+`include "uvm_macros.svh"
+import uvm_pkg::*;
+
+`include "ha_interface.sv"
+`include "ha_transaction.sv"
+`include "ha_sequence.sv"
+`include "ha_sequencer.sv"
+`include "ha_driver.sv"
+`include "ha_monitor.sv"
+`include "ha_scoreboard.sv"
+`include "ha_agent.sv"
+`include "ha_environment.sv"
+`include "ha_test.sv"
+
+module tb;
+
+    bit clk = 0;
+
+    always #5 clk = ~clk;
+
+    ha_if intf(clk);
+
+    half_adder dut(
+        .a(intf.a),
+        .b(intf.b),
+        .sum(intf.sum),
+        .carry(intf.carry)
+    );
+
+    initial begin
+
+        uvm_config_db #(virtual ha_if)::set(
+            null, "*", "vif", intf);
+
+        run_test("ha_test");
+
+    end
+
+    initial begin
+
+        $dumpfile("half_adder.vcd");
+        $dumpvars(0, tb);
+
+    end
+
+endmodule
+
+
+//ha_interface.sv
+interface ha_if(input bit clk);
+
+    logic a, b;
+    logic sum, carry;
+
+endinterface
+
+//ha_transaction.sv
+class transaction extends uvm_sequence_item;
+
+    `uvm_object_utils(transaction)
+
+    rand bit a;
+    rand bit b;
+
+    logic sum;
+    logic carry;
+
+    function new(string name = "transaction");
+        super.new(name);
+    endfunction
+
+endclass
+
+//ha_sequence.sv
+class ha_sequence extends uvm_sequence #(transaction);
+
+    `uvm_object_utils(ha_sequence)
+
+    transaction tr;
+
+    function new(string name = "ha_sequence");
+        super.new(name);
+    endfunction
+
+    task body();
+
+        for(int i = 0; i < 4; i++) begin
+
+            tr = transaction::type_id::create("tr");
+
+            start_item(tr);
+
+            tr.a = i[1];
+            tr.b = i[0];
+
+            finish_item(tr);
+
+        end
+
+    endtask
+
+endclass
+
+//ha_sequencer.sv
+class ha_sequencer extends uvm_sequencer #(transaction);
+
+    `uvm_component_utils(ha_sequencer)
+
+    function new(string name, uvm_component parent);
+        super.new(name, parent);
+    endfunction
+
+endclass
+
+//ha_driver.sv
+class ha_driver extends uvm_driver #(transaction);
+
+    `uvm_component_utils(ha_driver)
+
+    virtual ha_if vif;
+
+    function new(string name, uvm_component parent);
+        super.new(name, parent);
+    endfunction
+
+    function void build_phase(uvm_phase phase);
+
+        super.build_phase(phase);
+
+        if(!uvm_config_db #(virtual ha_if)::get(
+            this, "", "vif", vif))
+            `uvm_fatal("DRV", "Interface not found")
+
+    endfunction
+
+    task run_phase(uvm_phase phase);
+
+        forever begin
+
+            seq_item_port.get_next_item(req);
+
+            @(negedge vif.clk);
+
+            vif.a = req.a;
+            vif.b = req.b;
+
+            `uvm_info("DRV",
+                $sformatf("a=%b b=%b", req.a, req.b),
+                UVM_LOW)
+
+            @(posedge vif.clk);
+
+            seq_item_port.item_done();
+
+        end
+
+    endtask
+
+endclass
+
+//ha_monitor.sv
+class ha_monitor extends uvm_monitor;
+
+    `uvm_component_utils(ha_monitor)
+
+    virtual ha_if vif;
+
+    transaction tr;
+
+    uvm_analysis_port #(transaction) ap;
+
+    function new(string name, uvm_component parent);
+
+        super.new(name, parent);
+
+        ap = new("ap", this);
+
+    endfunction
+
+    function void build_phase(uvm_phase phase);
+
+        super.build_phase(phase);
+
+        if(!uvm_config_db #(virtual ha_if)::get(
+            this, "", "vif", vif))
+            `uvm_fatal("MON", "Interface not found")
+
+    endfunction
+
+    task run_phase(uvm_phase phase);
+
+        @(negedge vif.clk);
+
+        repeat(4) begin
+
+            @(posedge vif.clk);
+
+            tr = transaction::type_id::create("tr");
+
+            tr.a = vif.a;
+            tr.b = vif.b;
+            tr.sum = vif.sum;
+            tr.carry = vif.carry;
+
+            `uvm_info("MON",
+                $sformatf("a=%b b=%b sum=%b carry=%b",
+                tr.a, tr.b, tr.sum, tr.carry),
+                UVM_LOW)
+
+            ap.write(tr);
+
+        end
+
+    endtask
+
+endclass
+
+//ha_scoreboard.sv
+class ha_scoreboard extends uvm_scoreboard;
+
+    `uvm_component_utils(ha_scoreboard)
+
+    uvm_analysis_imp #(transaction, ha_scoreboard) imp;
+
+    int pass_count = 0;
+    int fail_count = 0;
+
+    function new(string name, uvm_component parent);
+
+        super.new(name, parent);
+
+        imp = new("imp", this);
+
+    endfunction
+
+    function void write(transaction tr);
+
+        if((tr.sum === (tr.a ^ tr.b)) &&
+           (tr.carry === (tr.a & tr.b))) begin
+
+            `uvm_info("SCB", "PASS", UVM_LOW)
+
+            pass_count++;
+
+        end
+
+        else begin
+
+            `uvm_error("SCB", "FAIL")
+
+            fail_count++;
+
+        end
+
+    endfunction
+
+    function void report_phase(uvm_phase phase);
+
+        $display("Passed = %0d", pass_count);
+        $display("Failed = %0d", fail_count);
+
+        if(pass_count != 4 || fail_count != 0)
+            `uvm_error("SCB", "Verification incomplete or failed")
+
+    endfunction
+
+endclass
+
+//ha_agent.sv
+class ha_scoreboard extends uvm_scoreboard;
+
+    `uvm_component_utils(ha_scoreboard)
+
+    uvm_analysis_imp #(transaction, ha_scoreboard) imp;
+
+    int pass_count = 0;
+    int fail_count = 0;
+
+    function new(string name, uvm_component parent);
+
+        super.new(name, parent);
+
+        imp = new("imp", this);
+
+    endfunction
+
+    function void write(transaction tr);
+
+        if((tr.sum === (tr.a ^ tr.b)) &&
+           (tr.carry === (tr.a & tr.b))) begin
+
+            `uvm_info("SCB", "PASS", UVM_LOW)
+
+            pass_count++;
+
+        end
+
+        else begin
+
+            `uvm_error("SCB", "FAIL")
+
+            fail_count++;
+
+        end
+
+    endfunction
+
+    function void report_phase(uvm_phase phase);
+
+        $display("Passed = %0d", pass_count);
+        $display("Failed = %0d", fail_count);
+
+        if(pass_count != 4 || fail_count != 0)
+            `uvm_error("SCB", "Verification incomplete or failed")
+
+    endfunction
+
+endclass
+
+//ha_environment.sv
+class ha_environment extends uvm_env;
+
+    `uvm_component_utils(ha_environment)
+
+    ha_agent agt;
+    ha_scoreboard scb;
+
+    function new(string name, uvm_component parent);
+        super.new(name, parent);
+    endfunction
+
+    function void build_phase(uvm_phase phase);
+
+        super.build_phase(phase);
+
+        agt = ha_agent::type_id::create("agt", this);
+
+        scb = ha_scoreboard::type_id::create("scb", this);
+
+    endfunction
+
+    function void connect_phase(uvm_phase phase);
+
+        agt.mon.ap.connect(scb.imp);
+
+    endfunction
+
+endclass
+
+//ha_test.sv
+class ha_test extends uvm_test;
+
+    `uvm_component_utils(ha_test)
+
+    ha_environment env;
+    ha_sequence seq;
+
+    function new(string name, uvm_component parent);
+        super.new(name, parent);
+    endfunction
+
+    function void build_phase(uvm_phase phase);
+
+        super.build_phase(phase);
+
+        env = ha_environment::type_id::create("env", this);
+
+    endfunction
+
+    task run_phase(uvm_phase phase);
+
+        phase.raise_objection(this);
+
+        seq = ha_sequence::type_id::create("seq");
+
+        seq.start(env.agt.seqr);
+
+        #10;
+
+        phase.drop_objection(this);
+
+    endtask
+
+endclass
